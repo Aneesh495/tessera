@@ -7,6 +7,7 @@ pub fn build(b: *std.Build) void {
     // Tessera library module
     const lib_mod = b.addModule("tessera", .{
         .root_source_file = b.path("src/root.zig"),
+        .link_libc = true, // The monotonic clock uses libc clock_gettime.
         .target = target,
         .optimize = optimize,
     });
