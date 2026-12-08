@@ -49,6 +49,7 @@ fn validateSampleSSTable(allocator: std.mem.Allocator) !void {
     const test_k = "key_000250";
     if (try reader.get(allocator, test_k)) |v| {
         defer allocator.free(v);
+        if (!std.mem.eql(u8, v, &val_buf)) return error.VerificationFailed;
         std.debug.print("    Point Lookup Verification for '{s}': OK (val len: {d})\n", .{ test_k, v.len });
     } else {
         std.debug.print("    Point Lookup Verification FAILED for '{s}'\n", .{test_k});
@@ -89,8 +90,19 @@ fn validateSampleWal(allocator: std.mem.Allocator) !void {
     std.debug.print("    WAL Serialized Size: {d} bytes\n", .{wal.buffer.items.len});
 
     var reader = tessera.storage.wal.WalReader.init(wal.buffer.items);
+    const expected = [_]tessera.storage.wal.WalRecord{
+        .{ .sequence = 1, .record_type = .put, .key = "alpha", .value = "val_alpha" },
+        .{ .sequence = 2, .record_type = .delete, .key = "beta", .value = "" },
+    };
     var count: usize = 0;
     while (try reader.next()) |rec| {
+        if (count >= expected.len) return error.VerificationFailed;
+        const want = expected[count];
+        if (rec.sequence != want.sequence or rec.record_type != want.record_type or
+            !std.mem.eql(u8, rec.key, want.key) or !std.mem.eql(u8, rec.value, want.value))
+        {
+            return error.VerificationFailed;
+        }
         count += 1;
         std.debug.print("    Record #{d}: Seq={d}, Type={s}, Key='{s}'\n", .{
             count,
@@ -99,5 +111,6 @@ fn validateSampleWal(allocator: std.mem.Allocator) !void {
             rec.key,
         });
     }
+    if (count != expected.len) return error.VerificationFailed;
     std.debug.print("    All WAL records verified with zero corruption.\n\n", .{});
 }
