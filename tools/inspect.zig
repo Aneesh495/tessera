@@ -29,6 +29,7 @@ fn validateSampleSSTable(allocator: std.mem.Allocator) !void {
 
     for (0..num_keys) |i| {
         const k = std.fmt.bufPrint(&key_buf, "key_{d:0>6}", .{i}) catch unreachable;
+        std.mem.writeInt(u16, val_buf[0..2], @intCast(i), .little);
         try builder.add(k, &val_buf);
     }
 
@@ -45,15 +46,14 @@ fn validateSampleSSTable(allocator: std.mem.Allocator) !void {
     std.debug.print("    Footer Magic:       0x{X}\n", .{reader.footer.magic});
     std.debug.print("    Index Block Size:   {d} bytes\n", .{reader.footer.index_handle.size});
 
-    // Verify key 250
-    const test_k = "key_000250";
-    if (try reader.get(allocator, test_k)) |v| {
+    // Check distinct values at the start, middle and end of the table.
+    for ([_]usize{ 0, 51, 52, 250, 499 }) |i| {
+        const test_k = try std.fmt.bufPrint(&key_buf, "key_{d:0>6}", .{i});
+        std.mem.writeInt(u16, val_buf[0..2], @intCast(i), .little);
+        const v = (try reader.get(allocator, test_k)) orelse return error.VerificationFailed;
         defer allocator.free(v);
         if (!std.mem.eql(u8, v, &val_buf)) return error.VerificationFailed;
         std.debug.print("    Point Lookup Verification for '{s}': OK (val len: {d})\n", .{ test_k, v.len });
-    } else {
-        std.debug.print("    Point Lookup Verification FAILED for '{s}'\n", .{test_k});
-        return error.VerificationFailed;
     }
 
     // Verify non-existent key correctly rejected by Bloom filter
