@@ -20,9 +20,12 @@ jobs:
       - run: zig build test
       - name: Replay standalone native abstract history tests
         run: zig test src/sim/abstract_history.zig
+      - name: Verify native fixture parser
+        run: zig test src/sim/history_cli.zig
       - run: zig build -Doptimize=ReleaseSafe
       - name: Run installed executables outside the checkout
         run: |
           cd "$(mktemp -d)"
           "$GITHUB_WORKSPACE/zig-out/bin/tessera" --help
           "$GITHUB_WORKSPACE/zig-out/bin/tessera-inspect"
+          python3 "$GITHUB_WORKSPACE/scripts/test_abstract_history_cli.py" "$GITHUB_WORKSPACE/zig-out/bin/tessera-history-study"
