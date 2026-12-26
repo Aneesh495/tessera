@@ -27,3 +27,24 @@ operations. A native test enumerates all 1,728 three-operation histories
 from a small action/interval alphabet, compares full permutations against
 the bounded search and replays every valid witness. This is finite evidence,
 not a general production-history claim.
+
+
+## Bounded impossible-history explanation
+
+The core finder first verifies the original history and then repeatedly
+deletes one eligible operation while the remaining history is still
+impossible. It shares one exact nonterminal-node budget across the
+original and every deletion query. A budget stop yields unknown and no
+claimed core. The contextual mode preserves every original write, so a
+stale-read explanation cannot merely remove its supplying write.
+Unrestricted mode permits any operation deletion. Results are
+one-deletion-minimal, not necessarily globally smallest.
+
+A separate small-certificate verifier independently enumerates every
+complete permutation of the original history and returned subhistory,
+checks original ID membership/order and verifies that every permitted
+single deletion becomes valid. Its explicit limit is eight original
+operations. This provides independently checkable bounded evidence
+rather than relying on the searcher's boolean or last operation ID.
+Native tests compare both policies over all 144 two-operation cases
+and reject altered context, valid originals and exhausted budgets.
