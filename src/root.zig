@@ -58,6 +58,8 @@ pub const sim = struct {
     pub const sim_disk = @import("sim/sim_disk.zig");
     pub const sim_cluster = @import("sim/sim_cluster.zig");
     pub const linearizability = @import("sim/linearizability.zig");
+    pub const abstract_history = @import("sim/abstract_history.zig");
+
 };
 
 pub const net = struct {
