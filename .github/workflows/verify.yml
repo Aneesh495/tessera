@@ -31,3 +31,16 @@ jobs:
           "$GITHUB_WORKSPACE/zig-out/bin/tessera" --help
           "$GITHUB_WORKSPACE/zig-out/bin/tessera-inspect"
           python3 "$GITHUB_WORKSPACE/scripts/test_abstract_history_cli.py" "$GITHUB_WORKSPACE/zig-out/bin/tessera-history-study"
+
+      - name: Reproduce and verify standalone mathematical source package
+        run: |
+          python3 scripts/package_abstract_history.py pack "$RUNNER_TEMP/tessera-history-study.tar.gz"
+          python3 scripts/package_abstract_history.py pack "$RUNNER_TEMP/tessera-history-study-repeat.tar.gz"
+          cmp "$RUNNER_TEMP/tessera-history-study.tar.gz" "$RUNNER_TEMP/tessera-history-study-repeat.tar.gz"
+          python3 scripts/package_abstract_history.py verify "$RUNNER_TEMP/tessera-history-study.tar.gz"
+      - name: Preserve verified standalone mathematical source package
+        uses: actions/upload-artifact@v4
+        with:
+          name: tessera-history-study-source
+          path: ${{ runner.temp }}/tessera-history-study.tar.gz
+          if-no-files-found: error

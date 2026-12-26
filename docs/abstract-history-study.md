@@ -153,3 +153,17 @@ avoids host argument-length limitations for the complete bounded proof.
 Valid and unknown exports emit no certificate; malformed or forged replay
 exits unsuccessfully without a success line. All data are literal synthetic
 mathematical tokens, not file paths or production traces.
+
+## Reproducible standalone source package
+
+Using Zig 0.16.0, run
+`python3 scripts/package_abstract_history.py pack /tmp/history-study.tar.gz`
+and then
+`python3 scripts/package_abstract_history.py verify /tmp/history-study.tar.gz`.
+The eight explicitly named source inputs and deterministic manifest form a
+source-only archive. It excludes every production implementation and its
+dependencies. Verification independently checks exact member inventory and
+manifest, builds and tests the relocated source, runs the installed CLI from
+outside its checkout and compares a relocated repack byte-for-byte. Hosted CI
+preserves the resulting source package after successful verification. No
+license or operational deployment claim is conveyed by this source snapshot.
