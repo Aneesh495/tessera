@@ -2,6 +2,7 @@
 //! No file, real trace, database, network or clock integration.
 const std = @import("std");
 const history = @import("abstract_history.zig");
+const certificate = @import("history_certificate.zig");
 
 const max_budget: usize = 100_000;
 const ParseError = error{InvalidFixture, InvalidBudget};
@@ -42,9 +43,40 @@ fn parseBudget(text: []const u8) ParseError!usize {
     return n;
 }
 
+fn hexNibble(ch: u8) ParseError!u8 {
+    return switch (ch) {
+        '0'...'9' => ch - '0',
+        'a'...'f' => ch - 'a' + 10,
+        else => error.InvalidFixture,
+    };
+}
+fn appendHex(out: *std.ArrayList(u8), allocator: std.mem.Allocator, text: []const u8) !void {
+    if (text.len == 0 or text.len % 2 != 0 or
+        text.len / 2 > certificate.max_bytes - out.items.len) return error.InvalidFixture;
+    var i: usize = 0;
+    while (i < text.len) : (i += 2) {
+        const high = try hexNibble(text[i]);
+        const low = try hexNibble(text[i + 1]);
+        try out.append(allocator, (high << 4) | low);
+    }
+}
+fn printCertificate(allocator: std.mem.Allocator, proof: *const history.NegativeProof) !void {
+    const bytes = try certificate.encode(allocator, proof);
+    defer allocator.free(bytes);
+    const hex = try allocator.alloc(u8, bytes.len * 2);
+    defer allocator.free(hex);
+    const digits = "0123456789abcdef";
+    for (bytes, 0..) |value, i| {
+        hex[i*2] = digits[value >> 4];
+        hex[i*2+1] = digits[value & 15];
+    }
+    std.debug.print("certificate={s}\n", .{hex});
+}
+
 fn usage() void {
     std.debug.print(
-        "tessera-history-study check|prove BUDGET [id,key,r|w,value|-,start,end ...]\n" ++
+        "tessera-history-study check|prove|export BUDGET [id,key,r|w,value|-,start,end ...]\n" ++
+        "tessera-history-study verify HEX-CHUNK [HEX-CHUNK ...] -- [fixture operations ...]\n" ++
         "Standalone abstract integer-labelled mathematical fixtures only. Report goes to stderr.\n", .{});
 }
 
@@ -60,9 +92,25 @@ pub fn main(init: std.process.Init) !void {
         usage();
         return;
     }
-    const prove = std.mem.eql(u8, command, "prove");
-    if (!prove and !std.mem.eql(u8, command, "check")) return error.InvalidFixture;
-    const budget = try parseBudget(args.next() orelse return error.InvalidBudget);
+    const export_proof = std.mem.eql(u8, command, "export");
+    const verify = std.mem.eql(u8, command, "verify");
+    const prove = export_proof or std.mem.eql(u8, command, "prove");
+    if (!prove and !verify and !std.mem.eql(u8, command, "check")) return error.InvalidFixture;
+    const allocator = init.gpa;
+    var proof_bytes: std.ArrayList(u8) = .empty;
+    defer proof_bytes.deinit(allocator);
+    const budget: usize = if (verify) 0 else try parseBudget(args.next() orelse return error.InvalidBudget);
+    if (verify) {
+        var delimiter = false;
+        while (args.next()) |token| {
+            if (std.mem.eql(u8, token, "--")) {
+                delimiter = true;
+                break;
+            }
+            try appendHex(&proof_bytes, allocator, token);
+        }
+        if (!delimiter or proof_bytes.items.len == 0) return error.InvalidFixture;
+    }
     var storage: [history.max_operations]history.Operation = undefined;
     var len: usize = 0;
     while (args.next()) |token| {
@@ -72,7 +120,14 @@ pub fn main(init: std.process.Init) !void {
     }
     const ops = storage[0..len];
     try history.validate(ops);
-    if (prove) {
+    if (verify) {
+        var decoded = history.NegativeProof{};
+        try certificate.decode(proof_bytes.items, &decoded);
+        if (!(try history.verifyNegativeProof(ops, &decoded))) return error.VerificationFailed;
+        var edges: usize = 0;
+        for (decoded.nodes[0..decoded.length]) |node| edges += node.edge_count;
+        std.debug.print("verified=true\nproof_nodes={d}\nproof_edges={d}\n", .{ decoded.length, edges });
+    } else if (prove) {
         var proof = history.NegativeProof{};
         const result = try history.proveImpossible(ops, budget, &proof);
         var edges: usize = 0;
@@ -83,6 +138,7 @@ pub fn main(init: std.process.Init) !void {
         std.debug.print("status={s}\nexpanded={d}\nproof_nodes={d}\nproof_edges={d}\n", .{
             @tagName(result.status), result.expanded, proof.length, edges,
         });
+        if (export_proof and result.status == .impossible) try printCertificate(allocator, &proof);
     } else {
         const result = try history.check(ops, budget);
         if (result.status == .valid and !(try history.verifyWitness(ops, result.witness())))
@@ -117,4 +173,16 @@ test "malformed or noncanonical fixtures reject before search" {
     }) |bad| try std.testing.expectError(error.InvalidFixture, parseOperation(bad));
     try std.testing.expectError(error.InvalidBudget, parseBudget("-1"));
     try std.testing.expectError(error.InvalidBudget, parseBudget("01"));
+}
+
+test "hex chunks are strict canonical lower-case bytes" {
+    var out: std.ArrayList(u8) = .empty;
+    const a = std.testing.allocator;
+    defer out.deinit(a);
+    try appendHex(&out, a, "5448");
+    try appendHex(&out, a, "5331");
+    try std.testing.expectEqualSlices(u8, "THS1", out.items);
+    try std.testing.expectError(error.InvalidFixture, appendHex(&out, a, "0"));
+    try std.testing.expectError(error.InvalidFixture, appendHex(&out, a, "FF"));
+    try std.testing.expectError(error.InvalidFixture, appendHex(&out, a, ""));
 }
