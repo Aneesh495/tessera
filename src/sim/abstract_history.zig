@@ -726,3 +726,37 @@ test "all tiny negative proof results agree with independent full permutation or
     }
     try std.testing.expectEqual(@as(usize,945), impossible_count);
 }
+
+
+fn overlappingWrites(count: usize, out: *[max_operations]Operation) []Operation {
+    for (0..count) |i| {
+        out[i] = event(@intCast(i + 1), @intCast(i % max_keys), .write, 1, 0, 5);
+    }
+    out[count] = event(@intCast(count + 1), 0, .read, 0, 0, 5);
+    return out[0..count+1];
+}
+
+test "negative proof resource envelope follows independent subset combinatorics" {
+    var storage: [max_operations]Operation = undefined;
+    var proof = NegativeProof{};
+    // All writes overlap and assign the same value. Every subset of writes
+    // is reachable; the never-written value-zero read is always disabled.
+    // Hence there are exactly 2^w impossible states and w*2^(w-1) edges.
+    for ([_]usize{9,10}) |writes| {
+        const ops = overlappingWrites(writes, &storage);
+        const nodes = @as(usize,1) << @intCast(writes);
+        const result = try proveImpossible(ops, nodes, &proof);
+        try std.testing.expectEqual(Status.impossible,result.status);
+        try std.testing.expectEqual(nodes,result.expanded);
+        try std.testing.expectEqual(nodes,proof.length);
+        try std.testing.expect(try verifyNegativeProof(ops,&proof));
+        var edges: usize = 0;
+        for (proof.nodes[0..proof.length]) |node| edges += node.edge_count;
+        try std.testing.expectEqual(writes*(nodes/2),edges);
+        try std.testing.expectEqual(Status.unknown,(try proveImpossible(ops,nodes-1,&proof)).status);
+        try std.testing.expectEqual(@as(usize,0),proof.length);
+    }
+    const over = overlappingWrites(11, &storage);
+    try std.testing.expectEqual(Status.unknown, (try proveImpossible(over,5000,&proof)).status);
+    try std.testing.expectEqual(@as(usize,0),proof.length);
+}

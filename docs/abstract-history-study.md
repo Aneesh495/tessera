@@ -91,3 +91,17 @@ histories and independently verifies 945 impossible proof DAGs. Negative
 controls remove an edge, introduce a non-decreasing child, alter the root,
 and attempt to verify partial results. This is bounded abstract evidence,
 not a certificate for arbitrary production histories.
+
+
+### Exact negative proof size envelope
+
+For w fully overlapping abstract writes, each assigning value one,
+followed in the same overlapping interval by a read of never-written
+zero, every subset of writes is reachable and impossible to complete.
+Independently of the search implementation the negative proof has
+exactly 2^w states and w·2^(w−1) enabled transitions. Native tests check
+w=9 and w=10 (512/1,024 states and 2,304/5,120 edges), replay the full
+detached proof, and confirm one fewer search expansion returns unknown.
+With 11 writes the 1,024-node proof cap is insufficient even under a
+larger search budget and no partial proof is returned. This is a bounded
+analytical family with no real data or system behavior involved.
