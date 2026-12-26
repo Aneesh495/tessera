@@ -144,3 +144,12 @@ independent detached verifier. Tests reject every truncated prefix of a small
 certificate, extra bytes, wrong version, syntactically valid forged states and
 changed fixture semantics. A 1,024-node, 5,120-edge proof has exactly 72,712
 bytes and is independently verified after a byte-identical roundtrip.
+
+The installed command also exposes `export BUDGET [fixture...]` to produce a
+single lowercase-hex certificate line on a verified impossible result and
+`verify HEX-CHUNK [HEX-CHUNK ...] -- [fixture...]` to decode and independently
+replay the original fixture. Splitting the hex into even-length chunks
+avoids host argument-length limitations for the complete bounded proof.
+Valid and unknown exports emit no certificate; malformed or forged replay
+exits unsuccessfully without a success line. All data are literal synthetic
+mathematical tokens, not file paths or production traces.
