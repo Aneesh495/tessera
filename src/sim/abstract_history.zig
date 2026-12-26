@@ -542,3 +542,187 @@ test "independent impossible key avoids an unrelated factorial search" {
     try std.testing.expectEqual(@as(usize, 2), local.expanded);
     try std.testing.expectEqual(@as(usize, 0), local.witness().len);
 }
+
+
+/// A bounded detached negative proof, containing only finite abstract states.
+/// Nodes are in postorder; every edge refers to a strictly earlier node.
+/// There is no certificate on valid or unknown results.
+pub const max_proof_nodes: usize = 1024;
+pub const ProofEdge = struct { operation_id: u64 = 0, child: usize = 0 };
+pub const ProofNode = struct {
+    used: u32,
+    registers: Registers,
+    edges: [max_operations]ProofEdge = @splat(.{}),
+    edge_count: usize = 0,
+};
+pub const NegativeProof = struct {
+    nodes: [max_proof_nodes]ProofNode = undefined,
+    length: usize = 0,
+    root: usize = 0,
+};
+pub const NegativeResult = struct { status: Status, expanded: usize };
+
+const NodeResult = struct { status: Status, node: usize = 0 };
+const ProofSearch = struct {
+    ops: []const Operation,
+    proof: *NegativeProof,
+    budget: usize,
+    full_mask: u32,
+    predecessors: [max_operations]u32 = @splat(0),
+    expanded: usize = 0,
+
+    fn visit(self: *ProofSearch, used: u32, registers: Registers) NodeResult {
+        if (used == self.full_mask) return .{ .status = .valid };
+        // Only completed impossible nodes enter the memo table.
+        for (self.proof.nodes[0..self.proof.length], 0..) |node, i| {
+            if (node.used == used and std.meta.eql(node.registers, registers))
+                return .{ .status = .impossible, .node = i };
+        }
+        if (self.expanded == self.budget or self.proof.length == max_proof_nodes)
+            return .{ .status = .unknown };
+        self.expanded += 1;
+        var node = ProofNode{ .used = used, .registers = registers };
+        for (self.ops, 0..) |op, i| {
+            if ((used & bit(i)) != 0 or (self.predecessors[i] & ~used) != 0) continue;
+            var next = registers;
+            switch (op.kind) {
+                .read => if (next[op.key] != op.value) continue,
+                .write => next[op.key] = op.value,
+            }
+            const child = self.visit(used | bit(i), next);
+            switch (child.status) {
+                .valid, .unknown => return child,
+                .impossible => {
+                    node.edges[node.edge_count] = .{ .operation_id = op.id, .child = child.node };
+                    node.edge_count += 1;
+                },
+            }
+        }
+        if (self.proof.length == max_proof_nodes) return .{ .status = .unknown };
+        const index = self.proof.length;
+        self.proof.nodes[index] = node;
+        self.proof.length += 1;
+        return .{ .status = .impossible, .node = index };
+    }
+};
+
+pub fn proveImpossible(ops: []const Operation, budget: usize, proof: *NegativeProof) InputError!NegativeResult {
+    proof.length = 0;
+    proof.root = 0;
+    try validate(ops);
+    var search = ProofSearch{ .ops = ops, .proof = proof, .budget = budget, .full_mask = 0 };
+    for (ops, 0..) |op, i| {
+        search.full_mask |= bit(i);
+        for (ops, 0..) |prior,j| {
+            if (prior.completed < op.invoked) search.predecessors[i] |= bit(j);
+        }
+    }
+    const result = search.visit(0, @splat(null));
+    if (result.status == .impossible) proof.root = result.node else proof.length = 0;
+    return .{ .status = result.status, .expanded = search.expanded };
+}
+
+/// Verify the negative DAG without calling the producer. Recompute every
+/// enabled transition directly from original endpoints and abstract values.
+/// Require exact edge coverage, strict postorder, consistent child states,
+/// unique identities, root initial state, and no unreachable evidence.
+pub fn verifyNegativeProof(ops: []const Operation, proof: *const NegativeProof) InputError!bool {
+    try validate(ops);
+    if (proof.length == 0 or proof.length > max_proof_nodes or proof.root != proof.length - 1) return false;
+    var full_mask: u32 = 0;
+    for (ops, 0..) |_,i| full_mask |= bit(i);
+    const root = proof.nodes[proof.root];
+    if (root.used != 0 or !std.meta.eql(root.registers, @as(Registers, @splat(null)))) return false;
+    var reached: [max_proof_nodes]bool = @splat(false);
+    reached[proof.root] = true;
+    var remaining = proof.length;
+    while (remaining > 0) {
+        remaining -= 1;
+        const node = proof.nodes[remaining];
+        if (!reached[remaining] or node.used == full_mask or (node.used & ~full_mask) != 0 or
+            node.edge_count > ops.len) return false;
+        for (proof.nodes[0..remaining]) |prior| {
+            if (prior.used == node.used and std.meta.eql(prior.registers, node.registers)) return false;
+        }
+        var required: u32 = 0;
+        for (ops, 0..) |op,i| {
+            if ((node.used & bit(i)) != 0) continue;
+            var eligible = true;
+            for (ops, 0..) |other,j| {
+                if ((node.used & bit(j)) == 0 and other.completed < op.invoked) {
+                    eligible = false;
+                    break;
+                }
+            }
+            if (!eligible) continue;
+            if (op.kind == .read and node.registers[op.key] != op.value) continue;
+            required |= bit(i);
+        }
+        var covered: u32 = 0;
+        for (node.edges[0..node.edge_count]) |edge| {
+            var found: ?usize = null;
+            for (ops, 0..) |op,i| {
+                if (op.id == edge.operation_id) { found = i; break; }
+            }
+            const index = found orelse return false;
+            const mask = bit(index);
+            if ((required & mask) == 0 or (covered & mask) != 0 or edge.child >= remaining) return false;
+            covered |= mask;
+            const op = ops[index];
+            var expected = node.registers;
+            if (op.kind == .write) expected[op.key] = op.value;
+            const child = proof.nodes[edge.child];
+            if (child.used != (node.used | mask) or !std.meta.eql(child.registers, expected)) return false;
+            reached[edge.child] = true;
+        }
+        if (covered != required) return false;
+    }
+    return true;
+}
+
+test "negative proof covers every enabled edge and rejects tampering and partial results" {
+    const ops = [_]Operation{
+        event(1,0,.write,1,0,4), event(2,0,.read,0,0,4),
+        event(3,1,.write,2,0,4),
+    };
+    var proof = NegativeProof{};
+    const result = try proveImpossible(&ops, 100, &proof);
+    try std.testing.expectEqual(Status.impossible, result.status);
+    try std.testing.expect(try verifyNegativeProof(&ops, &proof));
+    var bad = proof;
+    bad.nodes[bad.root].edge_count -= 1;
+    try std.testing.expect(!(try verifyNegativeProof(&ops, &bad)));
+    bad = proof;
+    bad.nodes[bad.root].edges[0].child = bad.root;
+    try std.testing.expect(!(try verifyNegativeProof(&ops, &bad)));
+    bad = proof;
+    bad.nodes[bad.root].registers[0] = 1;
+    try std.testing.expect(!(try verifyNegativeProof(&ops, &bad)));
+    try std.testing.expectEqual(Status.unknown, (try proveImpossible(&ops, 1, &proof)).status);
+    try std.testing.expectEqual(@as(usize,0), proof.length);
+    try std.testing.expectEqual(Status.valid, (try proveImpossible(&.{ops[0]}, 100, &proof)).status);
+    try std.testing.expectEqual(@as(usize,0), proof.length);
+}
+
+test "all tiny negative proof results agree with independent full permutation oracle" {
+    var proof = NegativeProof{};
+    var impossible_count: usize = 0;
+    for (0..1728) |code| {
+        var digits = code;
+        var ops: [3]Operation = undefined;
+        for (&ops, 0..) |*op,i| {
+            const choice = digits % 12;
+            digits /= 12;
+            op.* = smallOp(@intCast(i+1), @intCast(i%2), choice%4, choice/4);
+        }
+        var order = [_]u64{1,2,3};
+        const expected = permutationOracle(&ops, &order, 0);
+        const result = try proveImpossible(&ops, 100, &proof);
+        try std.testing.expectEqual(if (expected) Status.valid else Status.impossible, result.status);
+        if (!expected) {
+            try std.testing.expect(try verifyNegativeProof(&ops, &proof));
+            impossible_count += 1;
+        } else try std.testing.expectEqual(@as(usize,0), proof.length);
+    }
+    try std.testing.expectEqual(@as(usize,945), impossible_count);
+}

@@ -69,3 +69,25 @@ synthetic example makes the global search exhaust 40 expansions, while
 the impossible two-operation key projection resolves after two local
 expansions. This is a measured mathematical counterexample to the need
 to explore unrelated interleavings, not a general performance claim.
+
+
+## Detached negative witness DAG
+
+For bounded impossible histories the native producer can record an
+explicit DAG of the complete enabled abstract-state search. State identity
+is the set of completed operations plus current labelled register values.
+Only fully proved impossible nodes enter a memo table. Every edge names
+an eligible operation and its exact successor; child nodes precede their
+parents. The path may never reach a fully completed history. The explicit
+proof cap is 1,024 states; state-budget exhaustion or a valid history
+returns no partial negative proof.
+
+The detached verifier recomputes all eligible operations directly from
+original endpoints and register labels, enforces exact edge coverage,
+unique state identities, consistent successor states, postorder and
+reachability from the empty root. It does not call the producer or trust
+reported search counts. The native finite oracle compares all 1,728 small
+histories and independently verifies 945 impossible proof DAGs. Negative
+controls remove an edge, introduce a non-decreasing child, alter the root,
+and attempt to verify partial results. This is bounded abstract evidence,
+not a certificate for arbitrary production histories.
