@@ -19,5 +19,11 @@ The actual executable authority is the native Zig module. The standard
 library tests exercise overlapping and strictly ordered histories,
 absent versus zero, input validity, deterministic order and explicit
 budget exhaustion. Use `zig build test` with the pinned Zig toolchain.
-The further witness verifier, bounded certificates and independent
-enumeration studies are not claimed by this first milestone.
+The detached witness verifier does not reuse the search state or precedence
+bitset. It maps supplied operation IDs to the original history, checks every
+strict precedence relation, then independently scans the previous writes
+of each read key. It rejects missing, duplicate, unknown, stale or misordered
+operations. A native test enumerates all 1,728 three-operation histories
+from a small action/interval alphabet, compares full permutations against
+the bounded search and replays every valid witness. This is finite evidence,
+not a general production-history claim.

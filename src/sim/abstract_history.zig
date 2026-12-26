@@ -154,3 +154,114 @@ test "ID tie order and input permutation produce the same abstract witness" {
     try std.testing.expectEqualSlices(u64, &.{1, 4, 7}, first.witness());
     try std.testing.expectEqualSlices(u64, first.witness(), reversed.witness());
 }
+
+
+/// Independently replay a full returned sequence. Unlike the producer this
+/// checks explicit prior operation IDs and scans earlier writes, with no
+/// predecessor bitset, recursive branch state or trusted producer data.
+pub fn verifyWitness(ops: []const Operation, witness: []const u64) InputError!bool {
+    try validate(ops);
+    if (witness.len != ops.len) return false;
+    var sequence: [max_operations]usize = @splat(0);
+    for (witness, 0..) |id, i| {
+        var found: ?usize = null;
+        for (ops, 0..) |op, j| {
+            if (op.id == id) { found = j; break; }
+        }
+        const index = found orelse return false;
+        for (sequence[0..i]) |prior| {
+            if (prior == index) return false;
+        }
+        const current = ops[index];
+        for (ops, 0..) |op, j| {
+            if (op.completed >= current.invoked) continue;
+            var appears = false;
+            for (sequence[0..i]) |prior| {
+                if (prior == j) { appears = true; break; }
+            }
+            if (!appears) return false;
+        }
+        if (current.kind == .read) {
+            var actual: ?u8 = null;
+            var k = i;
+            while (k > 0) {
+                k -= 1;
+                const prior = ops[sequence[k]];
+                if (prior.key == current.key and prior.kind == .write) {
+                    actual = prior.value;
+                    break;
+                }
+            }
+            if (actual != current.value) return false;
+        }
+        sequence[i] = index;
+    }
+    return true;
+}
+
+/// Test-only independent permutation oracle. Enumerates full orders and uses
+/// the detached verifier; no production pruning, budget, or memo state.
+fn permutationOracle(ops: []const Operation, order: []u64, depth: usize) bool {
+    if (depth == order.len) return verifyWitness(ops, order) catch false;
+    for (depth..order.len) |i| {
+        std.mem.swap(u64, &order[depth], &order[i]);
+        const valid = permutationOracle(ops, order, depth + 1);
+        std.mem.swap(u64, &order[depth], &order[i]);
+        if (valid) return true;
+    }
+    return false;
+}
+
+fn smallOp(id: u64, key: u8, action: usize, interval: usize) Operation {
+    const value: ?u8 = switch (action) {
+        0 => null,
+        1, 2 => 0,
+        else => 1,
+    };
+    const start: u64 = switch (interval) { 0 => 0, 1 => 1, else => 3 };
+    return event(id, key, if (action < 2) .read else .write, value, start, start + 1);
+}
+
+test "detached witness rejects duplicate, incomplete, stale and unrelated IDs" {
+    const ops = [_]Operation{
+        event(1, 0, .write, 0, 0, 1),
+        event(2, 1, .write, 7, 0, 1),
+        event(3, 0, .read, 0, 2, 3),
+        event(4, 1, .read, 7, 2, 3),
+    };
+    const result = try check(&ops, 100);
+    try std.testing.expect(try verifyWitness(&ops, result.witness()));
+    try std.testing.expect(try verifyWitness(&ops, &.{2, 1, 4, 3}));
+    try std.testing.expect(!(try verifyWitness(&ops, &.{1, 1, 3, 4})));
+    try std.testing.expect(!(try verifyWitness(&ops, &.{1, 2, 3})));
+    try std.testing.expect(!(try verifyWitness(&ops, &.{1, 2, 3, 99})));
+    try std.testing.expect(!(try verifyWitness(&ops, &.{3, 1, 2, 4})));
+    const altered = [_]Operation{ ops[0], ops[1], event(3, 0, .read, null, 2, 3), ops[3] };
+    try std.testing.expect(!(try verifyWitness(&altered, &.{1, 2, 3, 4})));
+}
+
+test "exhaustive small abstract histories match independent full permutation oracle" {
+    var cases: usize = 0;
+    var valid_count: usize = 0;
+    for (0..1728) |code| {
+        var digits = code;
+        var ops: [3]Operation = undefined;
+        for (&ops, 0..) |*op, i| {
+            const choice = digits % 12;
+            digits /= 12;
+            op.* = smallOp(@intCast(i + 1), @intCast(i % 2), choice % 4, choice / 4);
+        }
+        var order = [_]u64{1, 2, 3};
+        const expected = permutationOracle(&ops, &order, 0);
+        const result = try check(&ops, 100);
+        try std.testing.expect(result.status != .unknown);
+        try std.testing.expectEqual(expected, result.status == .valid);
+        if (expected) {
+            try std.testing.expect(try verifyWitness(&ops, result.witness()));
+            valid_count += 1;
+        }
+        cases += 1;
+    }
+    try std.testing.expectEqual(@as(usize, 1728), cases);
+    try std.testing.expect(valid_count > 0 and valid_count < cases);
+}
