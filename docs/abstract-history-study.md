@@ -105,3 +105,23 @@ detached proof, and confirm one fewer search expansion returns unknown.
 With 11 writes the 1,024-node proof cap is insufficient even under a
 larger search budget and no partial proof is returned. This is a bounded
 analytical family with no real data or system behavior involved.
+
+## Native offline fixture interface
+
+The separate `tessera-history-study` executable uses only the abstract
+model, with no file input or production command integration. Arguments are
+canonical decimal mathematical tokens `id,key,r|w,value|-,start,end`;
+`-` denotes absence and is allowed only for reads. Output goes to stderr
+and contains a deterministic status and search count plus an explicit
+witness for valid checks or a verified negative-proof size for impossible
+proof requests. Unknown yields no partial evidence. The CLI bounds input to
+20 operations and the budget to 100,000 expansions; invalid or duplicate
+tokens exit unsuccessfully without a result line.
+
+Example in a synthetic mathematical fixture:
+
+`tessera-history-study check 100 9,0,r,7,5,8 4,0,w,7,1,5`
+
+Result: valid, witness IDs 4,9; reversing the input enumeration leaves that
+witness unchanged. Native parser tests and independent installed executable
+acceptance verify ordinary, absent/zero, malformed and bounded cases.

@@ -71,6 +71,19 @@ pub fn build(b: *std.Build) void {
     const inspect_step = b.step("inspect", "Run the storage inspector tool");
     inspect_step.dependOn(&run_inspect_cmd.step);
 
+    // Standalone mathematical history fixture CLI (no production imports).
+    const history_exe = b.addExecutable(.{
+        .name = "tessera-history-study",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/sim/history_cli.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    b.installArtifact(history_exe);
+    const history_tests = b.addTest(.{ .root_module = history_exe.root_module });
+    const run_history_tests = b.addRunArtifact(history_tests);
+
     // Tests for library module
     const lib_tests = b.addTest(.{
         .root_module = lib_mod,
@@ -94,6 +107,7 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run all unit tests");
     test_step.dependOn(&run_abstract_tests.step);
+    test_step.dependOn(&run_history_tests.step);
     test_step.dependOn(&run_lib_tests.step);
     test_step.dependOn(&run_exe_tests.step);
 }
