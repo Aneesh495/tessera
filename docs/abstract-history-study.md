@@ -125,3 +125,22 @@ Example in a synthetic mathematical fixture:
 Result: valid, witness IDs 4,9; reversing the input enumeration leaves that
 witness unchanged. Native parser tests and independent installed executable
 acceptance verify ordinary, absent/zero, malformed and bounded cases.
+
+## Detached proof byte format
+
+The standalone native encoder stores a fixed-width little-endian mathematical
+certificate (version THS1) with no padding or native pointer-sized fields.
+Header: four ASCII version bytes, node count and root index (two bytes each).
+Each node has four bytes of completed-operation bits, eight two-byte register
+codes (zero = absent, 1..256 = byte + 1), and one edge-count byte. Each edge
+stores an eight-byte operation ID and two-byte child node index. The fixture
+operation order determines the completed-operation bit positions. Exact byte
+ordering is deterministic for the supplied proof and fixture order.
+
+The decoder checks bounds, child postorder, malformed lengths and complete
+consumption before publishing a nonempty proof. It does not treat successful
+decoding as mathematical verification: replay the supplied fixture with the
+independent detached verifier. Tests reject every truncated prefix of a small
+certificate, extra bytes, wrong version, syntactically valid forged states and
+changed fixture semantics. A 1,024-node, 5,120-edge proof has exactly 72,712
+bytes and is independently verified after a byte-identical roundtrip.

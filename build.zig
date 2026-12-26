@@ -105,9 +105,19 @@ pub fn build(b: *std.Build) void {
     });
     const run_abstract_tests = b.addRunArtifact(abstract_tests);
 
+    const certificate_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/sim/history_certificate.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    const run_certificate_tests = b.addRunArtifact(certificate_tests);
+
     const test_step = b.step("test", "Run all unit tests");
     test_step.dependOn(&run_abstract_tests.step);
     test_step.dependOn(&run_history_tests.step);
+    test_step.dependOn(&run_certificate_tests.step);
     test_step.dependOn(&run_lib_tests.step);
     test_step.dependOn(&run_exe_tests.step);
 }
