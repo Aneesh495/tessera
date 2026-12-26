@@ -263,7 +263,7 @@ test "exhaustive small abstract histories match independent full permutation ora
         cases += 1;
     }
     try std.testing.expectEqual(@as(usize, 1728), cases);
-    try std.testing.expect(valid_count > 0 and valid_count < cases);
+    try std.testing.expectEqual(@as(usize, 783), valid_count);
 }
 
 
@@ -429,5 +429,116 @@ test "small finite impossible cores independently verify across all tiny two-ope
             }
         }
     }
-    try std.testing.expect(count > 0);
+    try std.testing.expectEqual(@as(usize, 114), count);
+}
+
+
+/// Compose certificates from independent abstract keys. Per-key impossibility
+/// excludes every global order; valid local witnesses are combined with all
+/// strict real-time edges and independently replayed. An unexpected cycle or
+/// exhausted local search is reported as unknown, never a false impossibility.
+/// The single budget counts local nonterminal searches. Assembly is bounded
+/// by the fixed history size and does not use the storage engine.
+pub fn checkByKey(ops: []const Operation, budget: usize) InputError!Result {
+    try validate(ops);
+    var predecessors: [max_operations]u32 = @splat(0);
+    for (ops, 0..) |op,i| {
+        for (ops, 0..) |other,j| {
+            if (other.completed < op.invoked) predecessors[i] |= bit(j);
+        }
+    }
+    var used_budget: usize = 0;
+    for (0..max_keys) |key| {
+        var local: [max_operations]Operation = undefined;
+        var count: usize = 0;
+        for (ops) |op| {
+            if (op.key == key) {
+                local[count] = op;
+                count += 1;
+            }
+        }
+        if (count == 0) continue;
+        const verdict = try check(local[0..count], budget - used_budget);
+        used_budget += verdict.expanded;
+        switch (verdict.status) {
+            .unknown => return .{ .status = .unknown, .expanded = used_budget },
+            .impossible => return .{ .status = .impossible, .expanded = used_budget },
+            .valid => {},
+        }
+        var predecessor: ?usize = null;
+        for (verdict.witness()) |id| {
+            var found: ?usize = null;
+            for (ops, 0..) |op,i| {
+                if (op.id == id) { found = i; break; }
+            }
+            const index = found orelse return .{ .status = .unknown, .expanded = used_budget };
+            if (predecessor) |prior| predecessors[index] |= bit(prior);
+            predecessor = index;
+        }
+    }
+    var used: u32 = 0;
+    var result = Result{ .status = .valid, .expanded = used_budget, .length = ops.len };
+    for (0..ops.len) |position| {
+        var best: ?usize = null;
+        for (ops, 0..) |op,i| {
+            if ((used & bit(i)) != 0 or (predecessors[i] & ~used) != 0) continue;
+            if (best == null or op.id < ops[best.?].id) best = i;
+        }
+        const index = best orelse return .{ .status = .unknown, .expanded = used_budget };
+        result.order[position] = ops[index].id;
+        used |= bit(index);
+    }
+    if (!(try verifyWitness(ops, result.witness()))) return .{ .status = .unknown, .expanded = used_budget };
+    return result;
+}
+
+test "independent key proofs compose under cross-key real-time precedence" {
+    const ops = [_]Operation{
+        event(4, 1, .read, 2, 5, 7),
+        event(1, 0, .write, 1, 0, 2),
+        event(3, 1, .write, 2, 3, 6),
+        event(2, 0, .read, 1, 1, 4),
+    };
+    const result = try checkByKey(&ops, 100);
+    try std.testing.expectEqual(Status.valid, result.status);
+    try std.testing.expect(try verifyWitness(&ops, result.witness()));
+    try std.testing.expectEqual((try check(&ops, 100)).status, result.status);
+    try std.testing.expectEqual(Status.unknown, (try checkByKey(&ops, 0)).status);
+}
+
+test "key decomposition matches the complete mathematical oracle on every tiny history" {
+    for (0..1728) |code| {
+        var digits = code;
+        var ops: [3]Operation = undefined;
+        for (&ops, 0..) |*op, i| {
+            const choice = digits % 12;
+            digits /= 12;
+            op.* = smallOp(@intCast(i + 1), @intCast(i % 2), choice % 4, choice / 4);
+        }
+        var order = [_]u64{1, 2, 3};
+        const expected = permutationOracle(&ops, &order, 0);
+        const result = try checkByKey(&ops, 100);
+        try std.testing.expect(result.status != .unknown);
+        try std.testing.expectEqual(expected, result.status == .valid);
+        if (expected) try std.testing.expect(try verifyWitness(&ops, result.witness()));
+    }
+}
+
+test "independent impossible key avoids an unrelated factorial search" {
+    const ops = [_]Operation{
+        event(1, 0, .write, 1, 0, 4),
+        event(2, 1, .write, 1, 0, 4),
+        event(3, 2, .write, 1, 0, 4),
+        event(4, 3, .write, 1, 0, 4),
+        event(5, 4, .write, 1, 0, 4),
+        event(6, 5, .write, 1, 0, 4),
+        event(7, 6, .write, 1, 0, 4),
+        event(8, 0, .read, 0, 0, 4),
+    };
+    const global = try check(&ops, 40);
+    try std.testing.expectEqual(Status.unknown, global.status);
+    const local = try checkByKey(&ops, 40);
+    try std.testing.expectEqual(Status.impossible, local.status);
+    try std.testing.expectEqual(@as(usize, 2), local.expanded);
+    try std.testing.expectEqual(@as(usize, 0), local.witness().len);
 }

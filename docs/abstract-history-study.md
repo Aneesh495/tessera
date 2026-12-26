@@ -48,3 +48,24 @@ operations. This provides independently checkable bounded evidence
 rather than relying on the searcher's boolean or last operation ID.
 Native tests compare both policies over all 144 two-operation cases
 and reject altered context, valid originals and exhausted budgets.
+
+
+## Independent-key composition
+
+Each abstract register key can be studied separately with the same shared
+search budget. An impossible projection rules out a valid original order.
+For valid local witnesses, add their consecutive order edges to every
+original strict real-time edge, then assemble a deterministic topological
+sequence by ascending available ID. Independently replay the combined
+witness. A budget stop or unexpected cycle returns unknown, not a false
+impossibility. The assembly has a fixed 20-operation bound.
+
+The native oracle compares all 1,728 tiny synthetic histories (783 valid,
+945 impossible) against complete order enumeration. An independent direct
+permutation script also obtained 57 impossible two-operation histories,
+114 independently checked deletion-policy cores. Those counts are native
+regression expectations. A separate eight-operation overlapping
+synthetic example makes the global search exhaust 40 expansions, while
+the impossible two-operation key projection resolves after two local
+expansions. This is a measured mathematical counterexample to the need
+to explore unrelated interleavings, not a general performance claim.
