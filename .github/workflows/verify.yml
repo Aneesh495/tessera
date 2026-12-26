@@ -18,6 +18,8 @@ jobs:
           tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/zig-x86_64-linux-0.16.0" >> "$GITHUB_PATH"
       - run: zig build test
+      - name: Replay standalone native abstract history tests
+        run: zig test src/sim/abstract_history.zig
       - run: zig build -Doptimize=ReleaseSafe
       - name: Run installed executables outside the checkout
         run: |
