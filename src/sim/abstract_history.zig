@@ -354,14 +354,18 @@ pub fn verifySmallImpossibleCore(ops: []const Operation, result: *const CoreResu
     for (result.core(), 0..) |id, i| {
         if (i > 0 and result.ids[i-1] >= id) return false;
         var found: ?Operation = null;
-        for (ops) |op| {\n            if (op.id == id) { found = op; break; }\n        }
+        for (ops) |op| {
+            if (op.id == id) { found = op; break; }
+        }
         subset[i] = found orelse return false;
     }
     if (result.policy == .preserve_writes) {
         for (ops) |op| {
             if (op.kind == .write) {
                 var found = false;
-                for (result.core()) |id| {\n                    if (id == op.id) { found = true; break; }\n                }
+                for (result.core()) |id| {
+                    if (id == op.id) { found = true; break; }
+                }
                 if (!found) return false;
             }
         }
