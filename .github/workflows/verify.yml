@@ -22,6 +22,8 @@ jobs:
         run: zig test src/sim/abstract_history.zig
       - name: Verify native fixture parser
         run: zig test src/sim/history_cli.zig
+      - name: Verify detached mathematical proof byte roundtrip
+        run: zig test src/sim/history_certificate.zig
       - run: zig build -Doptimize=ReleaseSafe
       - name: Run installed executables outside the checkout
         run: |
