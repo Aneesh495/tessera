@@ -265,3 +265,169 @@ test "exhaustive small abstract histories match independent full permutation ora
     try std.testing.expectEqual(@as(usize, 1728), cases);
     try std.testing.expect(valid_count > 0 and valid_count < cases);
 }
+
+
+pub const CorePolicy = enum { any_operation, preserve_writes };
+pub const CoreResult = struct {
+    status: Status,
+    expanded: usize,
+    policy: CorePolicy,
+    ids: [max_operations]u64 = @splat(0),
+    length: usize = 0,
+
+    pub fn core(self: *const CoreResult) []const u64 {
+        return self.ids[0..self.length];
+    }
+};
+
+fn orderedCopy(ops: []const Operation, out: *[max_operations]Operation) void {
+    for (ops, 0..) |op, i| {
+        var at = i;
+        while (at > 0 and out[at - 1].id > op.id) : (at -= 1) out[at] = out[at - 1];
+        out[at] = op;
+    }
+}
+
+fn removable(op: Operation, policy: CorePolicy) bool {
+    return policy == .any_operation or op.kind == .read;
+}
+
+fn without(ops: []const Operation, omit: usize, out: *[max_operations]Operation) []Operation {
+    var n: usize = 0;
+    for (ops, 0..) |op, i| {
+        if (i == omit) continue;
+        out[n] = op;
+        n += 1;
+    }
+    return out[0..n];
+}
+
+/// First verify the original history, then find a deletion-minimal impossible
+/// subhistory. A single budget covers the original and every deletion query.
+/// Preserve-writes mode avoids explaining a read merely by removing its write.
+/// Minimal means no single permitted deletion remains impossible, not minimum
+/// cardinality. Unknown or valid carries no core.
+pub fn minimalImpossibleCore(ops: []const Operation, budget: usize, policy: CorePolicy) InputError!CoreResult {
+    try validate(ops);
+    var core_storage: [max_operations]Operation = undefined;
+    orderedCopy(ops, &core_storage);
+    var length = ops.len;
+    const initial = try check(core_storage[0..length], budget);
+    var used = initial.expanded;
+    if (initial.status != .impossible) return .{ .status = initial.status, .expanded = used, .policy = policy };
+    var i: usize = 0;
+    while (i < length) {
+        if (!removable(core_storage[i], policy)) {
+            i += 1;
+            continue;
+        }
+        var trial_storage: [max_operations]Operation = undefined;
+        const trial = without(core_storage[0..length], i, &trial_storage);
+        const result = try check(trial, budget - used);
+        used += result.expanded;
+        switch (result.status) {
+            .unknown => return .{ .status = .unknown, .expanded = used, .policy = policy },
+            .valid => i += 1,
+            .impossible => {
+                @memcpy(core_storage[0..trial.len], trial);
+                length = trial.len;
+                i = 0;
+            },
+        }
+    }
+    var answer = CoreResult{ .status = .impossible, .expanded = used, .policy = policy, .length = length };
+    for (core_storage[0..length], 0..) |op, index| answer.ids[index] = op.id;
+    return answer;
+}
+
+/// A deliberately small trusted certificate oracle: independently enumerate
+/// every order for the original and core, then check every permitted deletion.
+/// The smaller bound is separate from the producer and prevents factorial
+/// expense on larger input. No production state or search budget is trusted.
+pub fn verifySmallImpossibleCore(ops: []const Operation, result: *const CoreResult) InputError!bool {
+    try validate(ops);
+    if (ops.len > 8 or result.status != .impossible or result.length == 0 or result.length > ops.len) return false;
+    var original_ids: [max_operations]u64 = @splat(0);
+    for (ops, 0..) |op, i| original_ids[i] = op.id;
+    if (permutationOracle(ops, original_ids[0..ops.len], 0)) return false;
+    var subset: [max_operations]Operation = undefined;
+    for (result.core(), 0..) |id, i| {
+        if (i > 0 and result.ids[i-1] >= id) return false;
+        var found: ?Operation = null;
+        for (ops) |op| {
+            if (op.id == id) { found = op; break; }
+        }
+        subset[i] = found orelse return false;
+    }
+    if (result.policy == .preserve_writes) {
+        for (ops) |op| {
+            if (op.kind == .write) {
+                var found = false;
+                for (result.core()) |id| {
+                    if (id == op.id) { found = true; break; }
+                }
+                if (!found) return false;
+            }
+        }
+    }
+    var core_ids = result.ids;
+    const core_ops = subset[0..result.length];
+    if (permutationOracle(core_ops, core_ids[0..result.length], 0)) return false;
+    for (core_ops, 0..) |op, i| {
+        if (!removable(op, result.policy)) continue;
+        var trial_storage: [max_operations]Operation = undefined;
+        const trial = without(core_ops, i, &trial_storage);
+        var trial_ids: [max_operations]u64 = @splat(0);
+        for (trial, 0..) |entry, j| trial_ids[j] = entry.id;
+        if (!permutationOracle(trial, trial_ids[0..trial.len], 0)) return false;
+    }
+    return true;
+}
+
+test "write-preserving core retains context; unrestricted core can differ" {
+    const ops = [_]Operation{
+        event(4, 1, .read, null, 0, 1),
+        event(1, 0, .write, 1, 0, 1),
+        event(3, 0, .read, 1, 2, 3),
+        event(2, 0, .read, 0, 2, 3),
+    };
+    const contextual = try minimalImpossibleCore(&ops, 1000, .preserve_writes);
+    try std.testing.expectEqual(Status.impossible, contextual.status);
+    try std.testing.expectEqualSlices(u64, &.{1, 2}, contextual.core());
+    try std.testing.expect(try verifySmallImpossibleCore(&ops, &contextual));
+    const unrestricted = try minimalImpossibleCore(&ops, 1000, .any_operation);
+    try std.testing.expectEqual(Status.impossible, unrestricted.status);
+    try std.testing.expect(try verifySmallImpossibleCore(&ops, &unrestricted));
+    var tampered = contextual;
+    tampered.ids[0] = 3;
+    try std.testing.expect(!(try verifySmallImpossibleCore(&ops, &tampered)));
+    tampered = contextual;
+    tampered.ids[1] = 3;
+    try std.testing.expect(!(try verifySmallImpossibleCore(&ops, &tampered)));
+    const exhausted = try minimalImpossibleCore(&ops, 1, .preserve_writes);
+    try std.testing.expectEqual(Status.unknown, exhausted.status);
+    try std.testing.expectEqual(@as(usize, 0), exhausted.core().len);
+    const original_valid = [_]Operation{ event(1, 0, .write, 1, 0, 1), event(2, 0, .read, 1, 2, 3) };
+    const valid = try minimalImpossibleCore(&original_valid, 100, .any_operation);
+    try std.testing.expectEqual(Status.valid, valid.status);
+    try std.testing.expect(!(try verifySmallImpossibleCore(&original_valid, &unrestricted)));
+}
+
+test "small finite impossible cores independently verify across all tiny two-operation histories" {
+    var count: usize = 0;
+    for (0..144) |i| {
+        const ops = [_]Operation{
+            smallOp(1, 0, (i%12)%4, (i%12)/4),
+            smallOp(2, 0, (i/12)%4, (i/12)/4),
+        };
+        for ([_]CorePolicy{.any_operation, .preserve_writes}) |policy| {
+            const result = try minimalImpossibleCore(&ops, 100, policy);
+            try std.testing.expect(result.status != .unknown);
+            if (result.status == .impossible) {
+                try std.testing.expect(try verifySmallImpossibleCore(&ops, &result));
+                count += 1;
+            }
+        }
+    }
+    try std.testing.expect(count > 0);
+}
