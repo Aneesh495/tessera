@@ -145,7 +145,7 @@ A finite synthetic recorded-history example (lowercase hexadecimal byte fields, 
 ./zig-out/bin/tessera-recorded-history replay 9 4 7 -- 9,1,r,61,-,0,1 4,2,w,61,,2,3 7,3,r,61,,4,5
 ```
 
-The first reports `status=valid`, `expanded=3`, and `witness=9,4,7`; the second independently reports `verified=true`. A budget of 2 returns unknown with no witness. Reports go to stderr; malformed, unsupported, or invalid witnesses return a nonzero status. This tool accepts bounded offline fixtures only, not production traces or a live database.
+The first reports `status=valid`, `expanded=3`, and `witness=9,4,7`; the second independently reports `verified=true`. A budget of 2 returns unknown with no witness. Reports go to stderr; malformed, unsupported, or invalid witnesses return a nonzero status. This tool accepts bounded offline fixtures only, not production traces or a live database. See [standalone recorded-history source packaging](docs/recorded-history.md) for exact installation and fixture semantics.
 
 ---
 

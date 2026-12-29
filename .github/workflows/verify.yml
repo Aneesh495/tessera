@@ -49,3 +49,15 @@ jobs:
           name: tessera-history-study-source
           path: ${{ runner.temp }}/tessera-history-study.tar.gz
           if-no-files-found: error
+      - name: Reproduce and verify standalone recorded-history source package
+        run: |
+          python3 scripts/package_recorded_history.py pack "$RUNNER_TEMP/tessera-recorded-history.tar.gz"
+          python3 scripts/package_recorded_history.py pack "$RUNNER_TEMP/tessera-recorded-history-repeat.tar.gz"
+          cmp "$RUNNER_TEMP/tessera-recorded-history.tar.gz" "$RUNNER_TEMP/tessera-recorded-history-repeat.tar.gz"
+          python3 scripts/package_recorded_history.py verify "$RUNNER_TEMP/tessera-recorded-history.tar.gz"
+      - name: Preserve verified standalone recorded-history source package
+        uses: actions/upload-artifact@v4
+        with:
+          name: tessera-recorded-history-source
+          path: ${{ runner.temp }}/tessera-recorded-history.tar.gz
+          if-no-files-found: error
