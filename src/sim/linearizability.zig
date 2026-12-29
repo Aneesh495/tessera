@@ -39,6 +39,7 @@ pub const RegisterModel = struct {
 
     pub fn clone(self: *RegisterModel) !RegisterModel {
         var copy = RegisterModel.init(self.allocator);
+        errdefer copy.deinit();
         var it = self.state.iterator();
         while (it.next()) |entry| {
             try copy.state.put(entry.key_ptr.*, entry.value_ptr.*);
@@ -94,8 +95,14 @@ pub const LinearizabilityChecker = struct {
         invoke_time: u64,
         return_time: u64,
     ) !void {
+        if (invoke_time > return_time) return error.InvalidInterval;
+        for (self.history.items) |prior| {
+            if (prior.id == id) return error.DuplicateId;
+        }
         const k = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(k);
         const v = try self.allocator.dupe(u8, value);
+        errdefer self.allocator.free(v);
         try self.history.append(self.allocator, .{
             .id = id,
             .client_id = client_id,
@@ -199,4 +206,24 @@ test "linearizability stale read violation detection" {
     const res = try checker.verify();
     // Must flag violation because read occurred strictly after v2 was committed
     try std.testing.expect(!res.is_linearizable);
+}
+
+test "recorder rejects duplicate identities without modifying history" {
+    var checker = LinearizabilityChecker.init(std.testing.allocator);
+    defer checker.deinit();
+    try checker.record(7, 1, .write, "k", "value", 1, 2);
+    try std.testing.expectError(error.DuplicateId, checker.record(7, 2, .read, "k", "value", 3, 4));
+    try std.testing.expectEqual(@as(usize, 1), checker.history.items.len);
+    try checker.record(8, 2, .read, "k", "value", 3, 4);
+    try std.testing.expect((try checker.verify()).is_linearizable);
+}
+
+test "recorder rejects reversed endpoints but accepts equal endpoints" {
+    var checker = LinearizabilityChecker.init(std.testing.allocator);
+    defer checker.deinit();
+    try std.testing.expectError(error.InvalidInterval, checker.record(1, 1, .write, "k", "v", 4, 3));
+    try std.testing.expectEqual(@as(usize, 0), checker.history.items.len);
+    try checker.record(1, 1, .write, "k", "v", 4, 4);
+    try checker.record(2, 2, .read, "k", "v", 4, 4);
+    try std.testing.expect((try checker.verify()).is_linearizable);
 }
