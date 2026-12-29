@@ -24,6 +24,8 @@ jobs:
         run: zig test src/sim/abstract_history.zig
       - name: Verify native fixture parser
         run: zig test src/sim/history_cli.zig
+      - name: Verify recorded byte fixture parser
+        run: zig test src/sim/recorded_history_cli.zig
       - name: Verify detached mathematical proof byte roundtrip
         run: zig test src/sim/history_certificate.zig
       - run: zig build -Doptimize=ReleaseSafe
@@ -33,6 +35,7 @@ jobs:
           "$GITHUB_WORKSPACE/zig-out/bin/tessera" --help
           "$GITHUB_WORKSPACE/zig-out/bin/tessera-inspect"
           python3 "$GITHUB_WORKSPACE/scripts/test_abstract_history_cli.py" "$GITHUB_WORKSPACE/zig-out/bin/tessera-history-study"
+          python3 "$GITHUB_WORKSPACE/scripts/test_recorded_history_cli.py" "$GITHUB_WORKSPACE/zig-out/bin/tessera-recorded-history"
 
       - name: Reproduce and verify standalone mathematical source package
         run: |

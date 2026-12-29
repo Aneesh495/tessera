@@ -84,6 +84,19 @@ pub fn build(b: *std.Build) void {
     const history_tests = b.addTest(.{ .root_module = history_exe.root_module });
     const run_history_tests = b.addRunArtifact(history_tests);
 
+    // Offline recorded byte-history diagnostic, distinct from abstract study.
+    const recorded_exe = b.addExecutable(.{
+        .name = "tessera-recorded-history",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/sim/recorded_history_cli.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    b.installArtifact(recorded_exe);
+    const recorded_tests = b.addTest(.{ .root_module = recorded_exe.root_module });
+    const run_recorded_tests = b.addRunArtifact(recorded_tests);
+
     // Tests for library module
     const lib_tests = b.addTest(.{
         .root_module = lib_mod,
@@ -117,6 +130,7 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run all unit tests");
     test_step.dependOn(&run_abstract_tests.step);
     test_step.dependOn(&run_history_tests.step);
+    test_step.dependOn(&run_recorded_tests.step);
     test_step.dependOn(&run_certificate_tests.step);
     test_step.dependOn(&run_lib_tests.step);
     test_step.dependOn(&run_exe_tests.step);
