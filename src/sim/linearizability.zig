@@ -200,3 +200,23 @@ test "linearizability stale read violation detection" {
     // Must flag violation because read occurred strictly after v2 was committed
     try std.testing.expect(!res.is_linearizable);
 }
+
+test "recorder rejects duplicate identities without modifying history" {
+    var checker = LinearizabilityChecker.init(std.testing.allocator);
+    defer checker.deinit();
+    try checker.record(7, 1, .write, "k", "value", 1, 2);
+    try std.testing.expectError(error.DuplicateId, checker.record(7, 2, .read, "k", "value", 3, 4));
+    try std.testing.expectEqual(@as(usize, 1), checker.history.items.len);
+    try checker.record(8, 2, .read, "k", "value", 3, 4);
+    try std.testing.expect((try checker.verify()).is_linearizable);
+}
+
+test "recorder rejects reversed endpoints but accepts equal endpoints" {
+    var checker = LinearizabilityChecker.init(std.testing.allocator);
+    defer checker.deinit();
+    try std.testing.expectError(error.InvalidInterval, checker.record(1, 1, .write, "k", "v", 4, 3));
+    try std.testing.expectEqual(@as(usize, 0), checker.history.items.len);
+    try checker.record(1, 1, .write, "k", "v", 4, 4);
+    try checker.record(2, 2, .read, "k", "v", 4, 4);
+    try std.testing.expect((try checker.verify()).is_linearizable);
+}
