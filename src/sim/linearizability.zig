@@ -39,6 +39,7 @@ pub const RegisterModel = struct {
 
     pub fn clone(self: *RegisterModel) !RegisterModel {
         var copy = RegisterModel.init(self.allocator);
+        errdefer copy.deinit();
         var it = self.state.iterator();
         while (it.next()) |entry| {
             try copy.state.put(entry.key_ptr.*, entry.value_ptr.*);
@@ -94,8 +95,14 @@ pub const LinearizabilityChecker = struct {
         invoke_time: u64,
         return_time: u64,
     ) !void {
+        if (invoke_time > return_time) return error.InvalidInterval;
+        for (self.history.items) |prior| {
+            if (prior.id == id) return error.DuplicateId;
+        }
         const k = try self.allocator.dupe(u8, key);
+        errdefer self.allocator.free(k);
         const v = try self.allocator.dupe(u8, value);
+        errdefer self.allocator.free(v);
         try self.history.append(self.allocator, .{
             .id = id,
             .client_id = client_id,
