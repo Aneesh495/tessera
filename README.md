@@ -89,7 +89,7 @@
 - **Virtual Clock & PRNG**: Discrete time scheduling with step advancement (`src/sim/sim_clock.zig`) and reproducible Xoshiro256** pseudorandom streams (`src/sim/sim_rng.zig`).
 - **Simulated Fault-Injected Disk**: Injects torn writes (partial page write on sudden power loss), bit flips, and crash rollbacks (`src/sim/sim_disk.zig`).
 - **Simulated Network Cluster**: Injects packet loss, latency jitter, duplicate deliveries, and network partitions (`src/sim/sim_cluster.zig`).
-- **Linearizability Checker**: Formal Wing & Gong / Porcupine state space search verifying strict sequential linearizability of concurrent operation histories (`src/sim/linearizability.zig`).
+- **Recorded register diagnostics**: the native recorder accepts exact optional byte observations via `recordExact`, preserving absent versus present-empty values. `diagnose(budget)` returns valid (with original operation IDs), impossible, or unknown; `verifyDiagnosticWitness` independently replays a complete witness. This offline diagnostic accepts up to 20 completed operations and eight distinct keys, uses strict earlier-completion precedence, and rejects ambiguous legacy empty reads. The legacy boolean checker remains available with its original empty-read convention. A finite fixture result does not establish whole-engine or production linearizability (`src/sim/linearizability.zig`).
 
 ### 6. Tessera Query Language (TQL) & Wire Protocol
 - **Zero-Allocation Lexer & Recursive Descent Parser**: Parses declarative multi-model statements without heap allocations during tokenization (`src/query/lexer.zig`, `src/query/parser.zig`).

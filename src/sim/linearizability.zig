@@ -1,4 +1,9 @@
 const std = @import("std");
+const abstract = @import("abstract_history.zig");
+
+pub const Observation = enum { legacy, present, absent };
+pub const DiagnosticResult = abstract.Result;
+pub const DiagnosticStatus = abstract.Status;
 
 pub const OpType = enum {
     read,
@@ -12,6 +17,7 @@ pub const Operation = struct {
     op_type: OpType,
     key: []const u8,
     value: []const u8, // For write: written value; for read: observed value
+    observation: Observation = .legacy,
     invoke_time: u64,
     return_time: u64,
 };
@@ -49,13 +55,21 @@ pub const RegisterModel = struct {
 
     /// Check if step is valid against current state. If valid, applies the step.
     pub fn step(self: *RegisterModel, op: Operation) bool {
+        return self.stepChecked(op) catch false;
+    }
+
+    fn stepChecked(self: *RegisterModel, op: Operation) !bool {
         switch (op.op_type) {
             .read => {
-                const cur_val = self.state.get(op.key) orelse "";
-                return std.mem.eql(u8, cur_val, op.value);
+                const current = self.state.get(op.key);
+                return switch (op.observation) {
+                    .legacy => std.mem.eql(u8, current orelse "", op.value),
+                    .present => if (current) |value| std.mem.eql(u8, value, op.value) else false,
+                    .absent => current == null,
+                };
             },
             .write => {
-                self.state.put(op.key, op.value) catch return false;
+                try self.state.put(op.key, op.value);
                 return true;
             },
         }
@@ -95,6 +109,36 @@ pub const LinearizabilityChecker = struct {
         invoke_time: u64,
         return_time: u64,
     ) !void {
+        return self.recordObservation(id, client_id, op_type, key, value, .legacy, invoke_time, return_time);
+    }
+
+    /// Record a precise observation: null means absent, not an empty value.
+    /// The legacy record method retains its historic empty-read convention.
+    pub fn recordExact(
+        self: *LinearizabilityChecker,
+        id: u64,
+        client_id: u32,
+        op_type: OpType,
+        key: []const u8,
+        value: ?[]const u8,
+        invoke_time: u64,
+        return_time: u64,
+    ) !void {
+        if (op_type == .write and value == null) return error.MissingWriteValue;
+        return self.recordObservation(id, client_id, op_type, key, value orelse "", if (value == null) .absent else .present, invoke_time, return_time);
+    }
+
+    fn recordObservation(
+        self: *LinearizabilityChecker,
+        id: u64,
+        client_id: u32,
+        op_type: OpType,
+        key: []const u8,
+        value: []const u8,
+        observation: Observation,
+        invoke_time: u64,
+        return_time: u64,
+    ) !void {
         if (invoke_time > return_time) return error.InvalidInterval;
         for (self.history.items) |prior| {
             if (prior.id == id) return error.DuplicateId;
@@ -109,9 +153,66 @@ pub const LinearizabilityChecker = struct {
             .op_type = op_type,
             .key = k,
             .value = v,
+            .observation = observation,
             .invoke_time = invoke_time,
             .return_time = return_time,
         });
+    }
+
+    const Mapping = struct {
+        ops: [abstract.max_operations]abstract.Operation = undefined,
+        length: usize = 0,
+    };
+
+    fn symbol(labels: [][]const u8, count: *usize, value: []const u8) !u8 {
+        for (labels[0..count.*], 0..) |label, index| {
+            if (std.mem.eql(u8, label, value)) return @intCast(index);
+        }
+        if (count.* == labels.len) return error.TooManySymbols;
+        const index = count.*;
+        labels[index] = value;
+        count.* += 1;
+        return @intCast(index);
+    }
+
+    /// Intern only by byte equality. IDs and timestamps are never relabeled.
+    /// No ambiguous legacy empty read is silently interpreted as absent.
+    fn mapExact(self: *const LinearizabilityChecker) !Mapping {
+        if (self.history.items.len > abstract.max_operations) return error.TooManyOperations;
+        var mapped = Mapping{};
+        var keys: [abstract.max_keys][]const u8 = undefined;
+        var values: [abstract.max_operations][]const u8 = undefined;
+        var key_count: usize = 0;
+        var value_count: usize = 0;
+        for (self.history.items) |op| {
+            if (op.op_type == .read and op.observation == .legacy and op.value.len == 0)
+                return error.AmbiguousLegacyRead;
+            const key = try symbol(&keys, &key_count, op.key);
+            const value: ?u8 = if (op.observation == .absent) null else try symbol(&values, &value_count, op.value);
+            mapped.ops[mapped.length] = .{
+                .id = op.id,
+                .key = key,
+                .kind = switch (op.op_type) { .read => .read, .write => .write },
+                .value = value,
+                .invoked = op.invoke_time,
+                .completed = op.return_time,
+            };
+            mapped.length += 1;
+        }
+        return mapped;
+    }
+
+    /// Bounded exact diagnostic for completed recorded operations. A budget
+    /// exhaustion is unknown, never a violation; the witness uses original IDs.
+    pub fn diagnose(self: *const LinearizabilityChecker, budget: usize) !DiagnosticResult {
+        const mapped = try self.mapExact();
+        return abstract.check(mapped.ops[0..mapped.length], budget);
+    }
+
+    /// Independently replay a proposed complete sequence against this recording.
+    pub fn verifyDiagnosticWitness(self: *const LinearizabilityChecker, witness: []const u64) !bool {
+        const mapped = try self.mapExact();
+        return abstract.verifyWitness(mapped.ops[0..mapped.length], witness);
     }
 
     /// Verify whether the entire recorded history is linearizable.
@@ -159,7 +260,7 @@ pub const LinearizabilityChecker = struct {
             var model_snapshot = try model.clone();
             defer model_snapshot.deinit();
 
-            if (model_snapshot.step(op)) {
+            if (try model_snapshot.stepChecked(op)) {
                 matched[i] = true;
                 const path_valid = try self.searchLinearization(&model_snapshot, matched, linearized_count + 1);
                 if (path_valid) return true;
@@ -226,4 +327,110 @@ test "recorder rejects reversed endpoints but accepts equal endpoints" {
     try checker.record(1, 1, .write, "k", "v", 4, 4);
     try checker.record(2, 2, .read, "k", "v", 4, 4);
     try std.testing.expect((try checker.verify()).is_linearizable);
+}
+
+test "exact recorded observations distinguish missing, empty, and nonempty bytes" {
+    var checker = LinearizabilityChecker.init(std.testing.allocator);
+    defer checker.deinit();
+    try checker.recordExact(9, 1, .read, "key", null, 0, 1);
+    try checker.recordExact(4, 2, .write, "key", "", 2, 3);
+    try checker.recordExact(7, 1, .read, "key", "", 4, 5);
+    const result = try checker.diagnose(3);
+    try std.testing.expectEqual(DiagnosticStatus.valid, result.status);
+    try std.testing.expectEqualSlices(u64, &.{9, 4, 7}, result.witness());
+    try std.testing.expect(try checker.verifyDiagnosticWitness(result.witness()));
+    try std.testing.expect(!(try checker.verifyDiagnosticWitness(&.{4, 9, 7})));
+    try std.testing.expect((try checker.verify()).is_linearizable);
+    const limited = try checker.diagnose(2);
+    try std.testing.expectEqual(DiagnosticStatus.unknown, limited.status);
+    try std.testing.expectEqual(@as(usize, 0), limited.witness().len);
+    try checker.recordExact(8, 2, .read, "key", null, 6, 7);
+    try std.testing.expectEqual(DiagnosticStatus.impossible, (try checker.diagnose(20)).status);
+    try std.testing.expect(!(try checker.verify()).is_linearizable);
+}
+
+test "bounded diagnostic is independent of record order and byte label aliases" {
+    const allocator = std.testing.allocator;
+    var a = LinearizabilityChecker.init(allocator);
+    defer a.deinit();
+    var b = LinearizabilityChecker.init(allocator);
+    defer b.deinit();
+    try a.recordExact(8, 1, .read, "ab", "same", 0, 5);
+    try a.recordExact(3, 2, .write, "ab", "same", 0, 5);
+    try a.recordExact(1, 3, .write, "a", "same", 0, 5);
+    try b.recordExact(1, 3, .write, "a", "same", 0, 5);
+    try b.recordExact(3, 2, .write, "ab", "same", 0, 5);
+    try b.recordExact(8, 1, .read, "ab", "same", 0, 5);
+    const first = try a.diagnose(100);
+    const other = try b.diagnose(100);
+    try std.testing.expectEqual(DiagnosticStatus.valid, first.status);
+    try std.testing.expectEqualSlices(u64, &.{1, 3, 8}, first.witness());
+    try std.testing.expectEqualSlices(u64, first.witness(), other.witness());
+    try std.testing.expect(try b.verifyDiagnosticWitness(first.witness()));
+}
+
+test "bounded diagnostic rejects ambiguous legacy observations and missing writes" {
+    var checker = LinearizabilityChecker.init(std.testing.allocator);
+    defer checker.deinit();
+    try std.testing.expectError(error.MissingWriteValue, checker.recordExact(1, 1, .write, "k", null, 0, 1));
+    try checker.record(1, 1, .read, "k", "", 0, 1);
+    try std.testing.expect((try checker.verify()).is_linearizable);
+    try std.testing.expectError(error.AmbiguousLegacyRead, checker.diagnose(100));
+    try std.testing.expectError(error.AmbiguousLegacyRead, checker.verifyDiagnosticWitness(&.{1}));
+}
+
+test "recorded byte histories agree with independent recursive model on 1728 cases" {
+    var valid_count: usize = 0;
+    for (0..1728) |code| {
+        var checker = LinearizabilityChecker.init(std.testing.allocator);
+        defer checker.deinit();
+        var digits = code;
+        for (0..3) |index| {
+            const choice = digits % 12;
+            digits /= 12;
+            const action = choice % 4;
+            const start: u64 = switch (choice / 4) { 0 => 0, 1 => 1, else => 3 };
+            const value: ?[]const u8 = switch (action) { 0 => null, 1, 2 => "", else => "different" };
+            try checker.recordExact(@intCast(index + 1), 1, if (action < 2) .read else .write,
+                if (index % 2 == 0) "left" else "right", value, start, start + 1);
+        }
+        const reference = try checker.verify();
+        const result = try checker.diagnose(100);
+        try std.testing.expect(result.status != .unknown);
+        try std.testing.expectEqual(reference.is_linearizable, result.status == .valid);
+        if (result.status == .valid) {
+            valid_count += 1;
+            try std.testing.expect(try checker.verifyDiagnosticWitness(result.witness()));
+        }
+    }
+    try std.testing.expectEqual(@as(usize, 783), valid_count);
+}
+
+test "recorded diagnostic enforces finite operation and key limits" {
+    var checker = LinearizabilityChecker.init(std.testing.allocator);
+    defer checker.deinit();
+    const keys = [_][]const u8{"a","b","c","d","e","f","g","h","i"};
+    for (keys, 0..) |key, index| {
+        try checker.recordExact(@intCast(index + 1), 1, .write, key, "v", 0, 1);
+    }
+    try std.testing.expectError(error.TooManySymbols, checker.diagnose(100));
+    var large = LinearizabilityChecker.init(std.testing.allocator);
+    defer large.deinit();
+    for (0..abstract.max_operations + 1) |index| {
+        try large.recordExact(@intCast(index + 1), 1, .write, "k", "v", 0, 1);
+    }
+    try std.testing.expectError(error.TooManyOperations, large.diagnose(100));
+}
+
+fn exerciseRecorderAllocations(allocator: std.mem.Allocator) !void {
+    var checker = LinearizabilityChecker.init(allocator);
+    defer checker.deinit();
+    try checker.recordExact(1, 1, .write, "key", "v", 0, 1);
+    try checker.recordExact(2, 2, .read, "key", "v", 2, 3);
+    try std.testing.expect((try checker.verify()).is_linearizable);
+    try std.testing.expectEqual(DiagnosticStatus.valid, (try checker.diagnose(8)).status);
+}
+
+test "recording and verification either succeed or propagate allocation failure" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, exerciseRecorderAllocations, .{});
 }
