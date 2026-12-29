@@ -131,10 +131,21 @@ cd tessera
 zig build
 ```
 
-This installs three binaries into `zig-out/bin/`:
+This installs five binaries into `zig-out/bin/`:
 - `tessera`: Primary interactive CLI and server.
 - `tessera-bench`: Performance benchmark suite.
 - `tessera-inspect`: Offline storage layout inspector and validator.
+- `tessera-history-study`: Standalone abstract integer-label mathematical fixtures.
+- `tessera-recorded-history`: Offline exact optional byte observations and witness replay through the actual recorder.
+
+A finite synthetic recorded-history example (lowercase hexadecimal byte fields, empty field = empty bytes, `-` = absent):
+
+```bash
+./zig-out/bin/tessera-recorded-history check 3 9,1,r,61,-,0,1 4,2,w,61,,2,3 7,3,r,61,,4,5
+./zig-out/bin/tessera-recorded-history replay 9 4 7 -- 9,1,r,61,-,0,1 4,2,w,61,,2,3 7,3,r,61,,4,5
+```
+
+The first reports `status=valid`, `expanded=3`, and `witness=9,4,7`; the second independently reports `verified=true`. A budget of 2 returns unknown with no witness. Reports go to stderr; malformed, unsupported, or invalid witnesses return a nonzero status. This tool accepts bounded offline fixtures only, not production traces or a live database.
 
 ---
 
