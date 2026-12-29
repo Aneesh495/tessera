@@ -1,0 +1,78 @@
+name: Tessera native recorded history Pages
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  native-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: |
+          curl --fail --silent --show-error --location https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz -o "$RUNNER_TEMP/zig.tar.xz"
+          echo "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP/zig-x86_64-linux-0.16.0:$PATH"
+          zig build -Doptimize=ReleaseSafe
+          mkdir build-demo
+          cp pages-demo/index.html pages-demo/style.css pages-demo/app.js build-demo/
+          source="$(git rev-parse HEAD)"
+          python3 scripts/test_recorded_history_cli.py "$PWD/zig-out/bin/tessera-recorded-history" --capture "$PWD/build-demo/capture.json" "$source"
+          npm install --prefix pages-demo --no-save playwright@1.58.2
+          cd pages-demo && npx playwright install --with-deps chromium && cd ..
+          python3 -m http.server 8173 --directory build-demo >/tmp/tessera-pages.log 2>&1 &
+          for n in $(seq 1 20); do curl -fsS http://localhost:8173/ >/dev/null && break; sleep 1; done
+          node pages-demo/check.mjs build-demo/capture.json http://localhost:8173/
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'push'
+        with:
+          path: build-demo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-history-receipt
+          path: build-demo/capture.json
+  deploy:
+    if: github.event_name == 'push'
+    needs: native-browser
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
+  production-browser:
+    if: github.event_name == 'push'
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-history-receipt
+          path: build-demo
+      - run: |
+          npm install --prefix pages-demo --no-save playwright@1.58.2
+          cd pages-demo && npx playwright install --with-deps chromium && cd ..
+          for n in $(seq 1 25); do curl -fsS https://aneesh495.github.io/tessera/capture.json -o /tmp/live.json && cmp -s build-demo/capture.json /tmp/live.json && break; sleep 5; done
+          cmp build-demo/capture.json /tmp/live.json
+          node pages-demo/check.mjs build-demo/capture.json https://aneesh495.github.io/tessera/
