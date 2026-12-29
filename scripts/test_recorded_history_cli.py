@@ -1,5 +1,7 @@
 """Independent installed-process acceptance for offline synthetic recorded histories."""
 import itertools
+import json
+from pathlib import Path
 import subprocess
 import sys
 
@@ -37,6 +39,7 @@ def literal(ops):
             return order
     return None
 
+capture = []
 count = 0
 for first, second, third in itertools.product(range(3), repeat=3):
     values = (None, b"", b"\x00\xff")
@@ -52,11 +55,19 @@ for first, second, third in itertools.product(range(3), repeat=3):
         assert run("replay", *map(str, expected), "--", *reversed(fixture)) == {"verified": "true", "operations": "3"}
     else:
         assert actual["witness"] == "", actual
+    capture.append({"operations": fixture, "budget": 100, "status": actual["status"],
+                    "expanded": int(actual["expanded"]), "witness": list(expected) if expected is not None else [],
+                    "replayed": expected is not None})
     count += 1
 assert count == 27
 fixture = ["9,1,r,61,-,0,1", "4,2,w,61,,2,3", "7,3,r,61,,4,5"]
 assert run("check", "2", *fixture) == {"status": "unknown", "expanded": "2", "witness": ""}
 assert run("check", "3", *fixture) == {"status": "valid", "expanded": "3", "witness": "9,4,7"}
+assert run("replay", "9", "4", "7", "--", *fixture) == {"verified": "true", "operations": "3"}
+budget_cases = [
+    {"operations": fixture, "budget": 2, "status": "unknown", "expanded": 2, "witness": [], "replayed": False},
+    {"operations": fixture, "budget": 3, "status": "valid", "expanded": 3, "witness": [9, 4, 7], "replayed": True},
+]
 run("replay", "4", "9", "7", "--", *fixture, expect_ok=False)
 run("replay", "9", "9", "7", "--", *fixture, expect_ok=False)
 for malformed in ("1,1,w,61,-,0,1", "1,1,r,6,-,0,1", "1,1,r,FF,-,0,1", "1,1,r,61,-,2,1", "01,1,r,61,-,0,1"):
@@ -65,3 +76,10 @@ run("check", "100", fixture[0], fixture[0], expect_ok=False)
 run("check", "100001", *fixture, expect_ok=False)
 run("check", "100", *[f"{n},1,w,{n:02x},,0,1" for n in range(9)], expect_ok=False)
 print("27 literal installed-process cases, detached witness replay, exact unknown, and 10 invalid controls passed")
+if len(sys.argv) > 2:
+    assert len(sys.argv) == 5 and sys.argv[2] == "--capture"
+    Path(sys.argv[3]).write_text(json.dumps({
+        "schema": "tessera-recorded-history-v1", "source": sys.argv[4],
+        "cases": capture, "budget_cases": budget_cases,
+    }, sort_keys=True, indent=2) + "\n")
+
