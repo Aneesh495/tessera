@@ -68,17 +68,39 @@ pub fn norm(a: []const f32) f32 {
 
 /// Compute Cosine Distance (1.0 - Cosine Similarity). Range: [0.0, 2.0].
 pub fn cosineDistance(a: []const f32, b: []const f32) f32 {
-    const dot = dotProduct(a, b);
-    const norm_a = norm(a);
-    const norm_b = norm(b);
-
-    const denom = norm_a * norm_b;
-    if (denom < 1e-12) return 1.0;
-
-    const similarity = dot / denom;
-    // Clamp to [-1.0, 1.0] to guard against floating-point inaccuracy
-    const clamped = @min(1.0, @max(-1.0, similarity));
-    return 1.0 - clamped;
+    std.debug.assert(a.len == b.len);
+    // Every product of finite binary32 components fits binary64. Accumulate
+    // all three quantities together, avoiding absolute norm cutoffs and
+    // intermediate binary32 overflow/underflow.
+    const Wide = @Vector(SIMD_WIDTH, f64);
+    var products: Wide = @splat(0);
+    var squares_a: Wide = @splat(0);
+    var squares_b: Wide = @splat(0);
+    var i: usize = 0;
+    const simd_len = a.len - (a.len % SIMD_WIDTH);
+    while (i < simd_len) : (i += SIMD_WIDTH) {
+        const va: Vec8f = a[i..][0..SIMD_WIDTH].*;
+        const vb: Vec8f = b[i..][0..SIMD_WIDTH].*;
+        const aw: Wide = @floatCast(va);
+        const bw: Wide = @floatCast(vb);
+        products += aw * bw;
+        squares_a += aw * aw;
+        squares_b += bw * bw;
+    }
+    var dot: f64 = @reduce(.Add, products);
+    var aa: f64 = @reduce(.Add, squares_a);
+    var bb: f64 = @reduce(.Add, squares_b);
+    while (i < a.len) : (i += 1) {
+        const x: f64 = a[i];
+        const y: f64 = b[i];
+        dot += x * y;
+        aa += x * x;
+        bb += y * y;
+    }
+    if (aa == 0 or bb == 0) return 1.0;
+    const similarity = dot / (@sqrt(aa) * @sqrt(bb));
+    const clamped = @min(@as(f64, 1.0), @max(@as(f64, -1.0), similarity));
+    return @floatCast(1.0 - clamped);
 }
 
 /// Compute Manhattan Distance (L1) using SIMD absolute differences.
