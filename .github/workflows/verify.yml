@@ -19,6 +19,8 @@ jobs:
           echo "$RUNNER_TEMP/zig-x86_64-linux-0.16.0" >> "$GITHUB_PATH"
       - name: Verify actual recorded register history
         run: zig test src/sim/linearizability.zig
+      - name: Verify native synthetic vector direction scale invariance
+        run: zig test src/vector/distance.zig
       - run: zig build test
       - name: Replay standalone native abstract history tests
         run: zig test src/sim/abstract_history.zig

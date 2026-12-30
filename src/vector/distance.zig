@@ -143,3 +143,22 @@ test "simd manhattan distance" {
     // Diff is 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 = 45.0
     try std.testing.expectApproxEqAbs(@as(f32, 45.0), manhattanDistance(&a, &b), 1e-5);
 }
+
+
+test "cosine of synthetic finite directions is invariant across coefficient scales" {
+    const scales = [_]f32{ 1e-30, 1e-20, 1.0, 1e20, 1e30 };
+    for (scales) |a_scale| {
+        for (scales) |b_scale| {
+            const a = [_]f32{ a_scale, a_scale, 0, 0, 0, 0, 0, 0, a_scale };
+            const b = [_]f32{ b_scale, b_scale, 0, 0, 0, 0, 0, 0, b_scale };
+            const opposite = [_]f32{ -b_scale, -b_scale, 0, 0, 0, 0, 0, 0, -b_scale };
+            const orthogonal = [_]f32{ b_scale, -b_scale, 0, 0, 0, 0, 0, 0, 0 };
+            try std.testing.expectApproxEqAbs(@as(f32, 0.0), cosineDistance(&a, &b), 1e-6);
+            try std.testing.expectApproxEqAbs(@as(f32, 2.0), cosineDistance(&a, &opposite), 1e-6);
+            try std.testing.expectApproxEqAbs(@as(f32, 1.0), cosineDistance(&a, &orthogonal), 1e-6);
+        }
+    }
+    const zero = [_]f32{0};
+    const one = [_]f32{1};
+    try std.testing.expectEqual(@as(f32, 1.0), cosineDistance(&zero, &one));
+}
